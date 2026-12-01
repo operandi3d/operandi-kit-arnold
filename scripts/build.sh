@@ -100,15 +100,21 @@ fi
 # and handles behind Arnold's surfaces.
 # On Windows the plug-ins link Python's import library instead (Python's
 # headers ask for it), and the DLL comes from the Hydra helper's folder.
+# oneTBB's headers likewise ask for tbb12.lib by name.
 LINKER_FLAGS=""
 [ "$(uname)" = Darwin ] && LINKER_FLAGS="-undefined dynamic_lookup"
-[ "$SHARED" = dll ] && LINKER_FLAGS="/LIBPATH:$(native "$(dirname "$PYTHON_LIB")")"
+[ "$SHARED" = dll ] && LINKER_FLAGS="/LIBPATH:$(native "$(dirname "$PYTHON_LIB")") /LIBPATH:$(native "$(dirname "$TBB_LIB")")"
 # Ninja finds the Windows compiler only inside a Visual Studio developer
 # prompt; otherwise CMake's Visual Studio generator finds it.
 GENERATOR="-G Ninja"
 [ "$SHARED" = dll ] && [ -z "${VCINSTALLDIR:-}" ] && GENERATOR=""
+# On Windows arnold-usd must link usd_ms.lib, not look for usd_ms.dll, and
+# must skip the pack's pxrConfig.cmake, which can't find TBB and would
+# undo TBB_FOUND (macOS and Linux packs have none).
+USD_EXT=""
+[ "$SHARED" = dll ] && USD_EXT="-DUSD_LIB_EXTENSION=.lib -DCMAKE_DISABLE_FIND_PACKAGE_pxr=ON"
 cmake -S "$(native "$SRC")" -B "$(native "$BUILD")" $GENERATOR -DCMAKE_BUILD_TYPE=Release \
-    -DUSD_LOCATION="$(native "$PACK/usd")" -DUSD_MONOLITHIC_BUILD=ON \
+    -DUSD_LOCATION="$(native "$PACK/usd")" -DUSD_MONOLITHIC_BUILD=ON $USD_EXT \
     -DARNOLD_LOCATION="$(native "$ARNOLD_SDK")" \
     -DTBB_FOUND=ON -DTBB_INCLUDE_DIRS="$(native "$PACK/tbb/include")" -DTBB_LIBRARIES="$(native "$TBB_LIB")" \
     -DPython3_INCLUDE_DIR="$(native "$PYTHON_INCLUDE")" \
@@ -130,6 +136,8 @@ OUT=kit/arnold/usd-plugins
 rm -rf "$OUT"
 mkdir -p "$OUT"
 cp -R "$INSTALL/plugin/." "$OUT/"
+# Windows' install adds the plug-ins' import libraries: nothing links them.
+[ "$SHARED" = dll ] && rm -f "$OUT"/*.lib
 for lib in "$OUT"/*."$SHARED"; do
     if [ "$(uname)" = Darwin ]; then
         for rpath in $(otool -l "$lib" | awk '/LC_RPATH/{getline; getline; print $2}'); do

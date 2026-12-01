@@ -31,7 +31,13 @@ if command -v zip >/dev/null 2>&1; then
 else
     # Git Bash on Windows has no zip: the same package (the kit folder at
     # the top, no dot files; this kit has no bin/) made with Python.
-    PY="$(command -v python3 || command -v python || command -v py)"
+    # The first Python that runs: Windows' python3 may be the Microsoft
+    # Store's stand-in, which only prints a hint.
+    PY=""
+    for p in python3 python py; do
+        if command -v "$p" >/dev/null 2>&1 && "$p" -c '' >/dev/null 2>&1; then PY="$p"; break; fi
+    done
+    [ -n "$PY" ] || { echo "release.sh needs zip or Python to pack the kit"; exit 1; }
     os=$(uname -s); arch=$(uname -m)
     case "$os" in Darwin) os=macos ;; Linux) os=linux ;; *) os=windows ;; esac
     case "$arch" in arm64) arch=aarch64 ;; amd64) arch=x86_64 ;; esac
@@ -53,10 +59,11 @@ fi
 cd dist
 : > SHA256SUMS.new
 for f in arnold-"$VERSION"-*.opkit; do
+    # Git Bash's tools mark binary files with '*': same lines everywhere.
     if command -v shasum >/dev/null 2>&1; then
-        [ -f "$f" ] && shasum -a 256 "$f" >> SHA256SUMS.new
+        [ -f "$f" ] && shasum -a 256 "$f" | sed 's/ \*/  /' >> SHA256SUMS.new
     else
-        [ -f "$f" ] && sha256sum "$f" >> SHA256SUMS.new
+        [ -f "$f" ] && sha256sum "$f" | sed 's/ \*/  /' >> SHA256SUMS.new
     fi
 done
 mv SHA256SUMS.new SHA256SUMS.txt
