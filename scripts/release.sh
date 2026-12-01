@@ -4,8 +4,8 @@
 #
 #   ARNOLD_SDK=~/Developer/Arnold-7.5.4.2-darwin scripts/release.sh
 #
-# The downloads are built on our own machines (the Mac now; the Linux box
-# and the Windows VM later) because the build needs the Arnold SDK, which
+# The downloads are built on our own machines (the Mac, the Linux box and
+# the Windows PC) because the build needs the Arnold SDK, which
 # can't be put on GitHub's cloud machines. Run this once per platform; each
 # run adds its package to dist/ and its line to dist/SHA256SUMS.txt, then
 # upload them by hand with the printed command. Nothing is uploaded here.
@@ -26,13 +26,38 @@ OPERANDI_SRC="$SRC_ROOT" scripts/build.sh
 
 VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' kit/arnold/kit.toml | head -n 1)
 mkdir -p dist
-"$SRC_ROOT/scripts/package-kit.sh" kit/arnold "$HERE/dist"
+if command -v zip >/dev/null 2>&1; then
+    "$SRC_ROOT/scripts/package-kit.sh" kit/arnold "$HERE/dist"
+else
+    # Git Bash on Windows has no zip: the same package (the kit folder at
+    # the top, no dot files; this kit has no bin/) made with Python.
+    PY="$(command -v python3 || command -v python || command -v py)"
+    os=$(uname -s); arch=$(uname -m)
+    case "$os" in Darwin) os=macos ;; Linux) os=linux ;; *) os=windows ;; esac
+    case "$arch" in arm64) arch=aarch64 ;; amd64) arch=x86_64 ;; esac
+    "$PY" -c '
+import os, sys, zipfile
+kit, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(kit):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for f in sorted(files):
+            if not f.startswith("."):
+                path = os.path.join(root, f)
+                z.write(path, os.path.relpath(path, kit).replace(os.sep, "/"))
+' kit/arnold "dist/arnold-$VERSION-$os-$arch.opkit"
+    echo "Packed dist/arnold-$VERSION-$os-$arch.opkit"
+fi
 
 # One line per package, the other platforms' lines kept.
 cd dist
 : > SHA256SUMS.new
 for f in arnold-"$VERSION"-*.opkit; do
-    [ -f "$f" ] && shasum -a 256 "$f" >> SHA256SUMS.new
+    if command -v shasum >/dev/null 2>&1; then
+        [ -f "$f" ] && shasum -a 256 "$f" >> SHA256SUMS.new
+    else
+        [ -f "$f" ] && sha256sum "$f" >> SHA256SUMS.new
+    fi
 done
 mv SHA256SUMS.new SHA256SUMS.txt
 cat SHA256SUMS.txt

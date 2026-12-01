@@ -17,17 +17,30 @@
 #   ARNOLD_USD_TAG  arnold-usd's tag; default Arnold-7.5.4.0, the newest for
 #                   Arnold 7.5 that builds against OpenUSD 26.08.
 #
-# macOS (Apple silicon) is tested. Linux uses the same steps (not yet
-# tried); Windows needs its own (not written yet).
+# Runs on macOS, Linux (x86_64) and Windows (x64, from Git Bash, with
+# Visual Studio's C++ build tools, like Operandi's own Windows build).
 set -eu
 cd "$(dirname "$0")/.."
 HERE="$PWD"
+# Git Bash on Windows: CMake needs C:/... paths, not /c/...
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
 
 ARNOLD_SDK="${ARNOLD_SDK:-}"
 case "$(uname)" in
     Darwin) LIBAI=libai.dylib; SHARED=dylib; PLATFORM=macos_$(uname -m | sed 's/x86_64/x64/') ;;
     Linux) LIBAI=libai.so; SHARED=so; PLATFORM=linux_x64 ;;
-    *) echo "build.sh: macOS and Linux only for now"; exit 1 ;;
+    MINGW* | MSYS* | CYGWIN*)
+        LIBAI=ai.dll; SHARED=dll; PLATFORM=windows_x64
+        if ! command -v cmake >/dev/null 2>&1; then
+            # Visual Studio Build Tools ship CMake but don't put it on the PATH.
+            VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+            if [ -x "$VSWHERE" ]; then
+                VS="$(cygpath -u "$("$VSWHERE" -latest -products '*' -property installationPath | tr -d '\r')")"
+                PATH="$VS/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin:$VS/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja:$PATH"
+            fi
+        fi
+        ;;
+    *) echo "build.sh: macOS, Linux or Windows (Git Bash)"; exit 1 ;;
 esac
 [ -n "$ARNOLD_SDK" ] && [ -f "$ARNOLD_SDK/bin/$LIBAI" ] && [ -f "$ARNOLD_SDK/include/ai.h" ] || {
     echo "Set ARNOLD_SDK to the unpacked Arnold SDK (the folder with bin/$LIBAI and include/ai.h)."
@@ -62,8 +75,21 @@ if [ "$(git -C "$SRC" describe --tags --exact-match 2>/dev/null || true)" != "$A
     git clone -q --depth 1 --branch "$ARNOLD_USD_TAG" https://github.com/Autodesk/arnold-usd.git "$SRC"
 fi
 
-PYTHON_INCLUDE="$(ls -d "$PACK"/python/include/python3* | head -1)"
-PYTHON_VERSION="$(basename "$PYTHON_INCLUDE" | sed 's/^python//')"
+# The pack's Python: python/include/python3.X and python/lib/libpython3.X.a
+# on macOS and Linux; python/3XX/include and python/3XX/libs/python3XX.lib
+# on Windows.
+if [ "$SHARED" = dll ]; then
+    PYTHON_INCLUDE="$(ls -d "$PACK"/python/3*/include | head -1)"
+    PYTHON_LIB="$(ls "$(dirname "$PYTHON_INCLUDE")"/libs/python3*.lib | grep -v '_d\.lib$' | grep -v 'python3\.lib$' | head -1)"
+    PYTHON_EXE="$(ls "$(dirname "$PYTHON_INCLUDE")"/bin/python.exe 2>/dev/null | head -1)"
+    TBB_LIB="$(ls "$PACK"/tbb/lib/tbb*.lib | grep -v '_debug\.lib$' | head -1)"
+else
+    PYTHON_INCLUDE="$(ls -d "$PACK"/python/include/python3* | head -1)"
+    PYTHON_VERSION="$(basename "$PYTHON_INCLUDE" | sed 's/^python//')"
+    PYTHON_LIB="$PACK/python/lib/libpython$PYTHON_VERSION.a"
+    PYTHON_EXE="$PACK/python/bin/python$PYTHON_VERSION"
+    TBB_LIB="$PACK/tbb/lib/libtbb.$SHARED"
+fi
 # Only the render delegate and its shader registry: no schemas (they need
 # usdGenSchema), no procedural, no usdImaging adapters, no bundle.
 # Blender's oneTBB is newer than arnold-usd's FindTBB understands, so TBB
@@ -72,24 +98,31 @@ PYTHON_VERSION="$(basename "$PYTHON_INCLUDE" | sed 's/^python//')"
 # the pack's Python), hence dynamic_lookup on macOS. Depth comes back
 # normalised, as Storm gives it, so Operandi's live view can put its grid
 # and handles behind Arnold's surfaces.
+# On Windows the plug-ins link Python's import library instead (Python's
+# headers ask for it), and the DLL comes from the Hydra helper's folder.
 LINKER_FLAGS=""
 [ "$(uname)" = Darwin ] && LINKER_FLAGS="-undefined dynamic_lookup"
-cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DUSD_LOCATION="$PACK/usd" -DUSD_MONOLITHIC_BUILD=ON \
-    -DARNOLD_LOCATION="$ARNOLD_SDK" \
-    -DTBB_FOUND=ON -DTBB_INCLUDE_DIRS="$PACK/tbb/include" -DTBB_LIBRARIES="$PACK/tbb/lib/libtbb.$SHARED" \
-    -DPython3_INCLUDE_DIR="$PYTHON_INCLUDE" \
-    -DPython3_LIBRARY="$PACK/python/lib/libpython$PYTHON_VERSION.a" \
-    -DPython3_EXECUTABLE="$PACK/python/bin/python$PYTHON_VERSION" \
+[ "$SHARED" = dll ] && LINKER_FLAGS="/LIBPATH:$(native "$(dirname "$PYTHON_LIB")")"
+# Ninja finds the Windows compiler only inside a Visual Studio developer
+# prompt; otherwise CMake's Visual Studio generator finds it.
+GENERATOR="-G Ninja"
+[ "$SHARED" = dll ] && [ -z "${VCINSTALLDIR:-}" ] && GENERATOR=""
+cmake -S "$(native "$SRC")" -B "$(native "$BUILD")" $GENERATOR -DCMAKE_BUILD_TYPE=Release \
+    -DUSD_LOCATION="$(native "$PACK/usd")" -DUSD_MONOLITHIC_BUILD=ON \
+    -DARNOLD_LOCATION="$(native "$ARNOLD_SDK")" \
+    -DTBB_FOUND=ON -DTBB_INCLUDE_DIRS="$(native "$PACK/tbb/include")" -DTBB_LIBRARIES="$(native "$TBB_LIB")" \
+    -DPython3_INCLUDE_DIR="$(native "$PYTHON_INCLUDE")" \
+    -DPython3_LIBRARY="$(native "$PYTHON_LIB")" \
+    -DPython3_EXECUTABLE="$(native "$PYTHON_EXE")" \
     -DBUILD_SCHEMAS=OFF -DBUILD_PROCEDURAL=OFF -DBUILD_USD_IMAGING_PLUGIN=OFF \
     -DBUILD_BUNDLE=OFF -DBUILD_DOCS=OFF -DBUILD_TESTSUITE=OFF -DBUILD_UNIT_TESTS=OFF \
     -DCMAKE_SKIP_INSTALL_RPATH=ON \
     -DCMAKE_SHARED_LINKER_FLAGS="$LINKER_FLAGS" \
     -DHYDRA_NORMALIZE_DEPTH=ON \
-    -DCMAKE_INSTALL_PREFIX="$INSTALL"
-cmake --build "$BUILD"
+    -DCMAKE_INSTALL_PREFIX="$(native "$INSTALL")"
+cmake --build "$BUILD" --config Release
 rm -rf "$INSTALL"
-cmake --install "$BUILD" >/dev/null
+cmake --install "$BUILD" --config Release >/dev/null
 
 # No search path may point at this machine (the SDK, the pack): Operandi's
 # helper supplies OpenUSD and TBB, and loads the user's Arnold first.
