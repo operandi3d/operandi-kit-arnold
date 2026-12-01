@@ -136,8 +136,14 @@ for lib in "$OUT"/*."$SHARED"; do
             install_name_tool -delete_rpath "$rpath" "$lib"
         done
         codesign --force --sign - "$lib" 2>/dev/null || true
-    elif command -v patchelf >/dev/null; then
+    elif [ "$(uname)" = Linux ]; then
+        command -v patchelf >/dev/null || { echo "build.sh needs patchelf (sudo apt install patchelf)"; exit 1; }
         patchelf --remove-rpath "$lib"
+        # Arnold's libai.so has no SONAME, so the copy the helper loads
+        # first (by its full path) doesn't count as "libai.so" and the
+        # plug-in would fail to load. Without the NEEDED entry, Arnold's
+        # symbols come from that already loaded, global copy instead.
+        patchelf --remove-needed "$LIBAI" "$lib"
     fi
 done
 cp "$SRC/LICENSE.md" "$OUT/arnold-usd-LICENSE.md"
