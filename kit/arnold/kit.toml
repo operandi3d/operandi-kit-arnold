@@ -1,0 +1,59 @@
+# The Arnold kit for Operandi: adds Autodesk's Arnold to the renderers of
+# Operandi's bundled Hydra kit, as "Arnold (Hydra)".
+#
+# The kit carries only arnold-usd's Hydra render delegate (hdArnold, open
+# source, Apache-2.0), built by scripts/build.sh into usd-plugins/. Arnold
+# itself is closed source and is never in this kit: each user installs it
+# from Autodesk, and Operandi finds it (Preferences > Rendering > Renderer
+# Libraries > Arnold Folder). Operandi's Hydra helper loads Arnold's
+# library from there before the plug-in, so nothing here names a path on
+# the machine it was built on.
+
+[kit]
+id = "arnold"
+name = "Arnold"
+version = "0.1.0"
+api_version = 3
+licence = "Apache-2.0"
+authors = ["The Operandi contributors"]
+description = "Renders with Autodesk's Arnold through Operandi's Hydra kit. Arnold itself isn't included: install it from Autodesk (the free SDK or Arnold for Maya), then check Preferences > Rendering > Arnold Folder."
+homepage = "https://github.com/operandi3d/operandi-kit-arnold"
+
+# The Hydra kit's helper registers these plug-ins (docs/KITS.md, "Hydra
+# plug-ins" in Operandi).
+[hydra]
+plugins = "usd-plugins"
+
+# Arnold's own library, which the plug-in links against. Built against
+# Arnold 7.5 (arnold-usd tag Arnold-7.5.4.0); another 7.x may load but
+# gets a warning.
+[[hydra.library]]
+name = "Arnold"
+pref = "arnold_folder"
+file = { macos = "bin/libai.dylib", linux = "bin/libai.so", windows = "bin/ai.dll" }
+version_marker = "core-"
+built_for = "7.5"
+
+[hydra.library.search]
+# The Arnold SDK unpacked anywhere usual, the Arnold installer's folder,
+# and Arnold for Maya (MtoA), one folder per Maya version.
+macos = [
+    "/Applications/Autodesk/Arnold*",
+    "/Applications/Autodesk/Arnold/mtoa/*",
+    "~/Developer/Arnold-*-darwin",
+    "~/Arnold-*-darwin",
+    "~/Applications/Arnold-*-darwin",
+]
+linux = [
+    "/opt/autodesk/arnold-*",
+    "/opt/autodesk/arnold/maya*",
+    "/usr/autodesk/arnold-*",
+    "/usr/autodesk/arnold/maya*",
+    "~/Arnold-*-linux",
+    "~/Arnold-*",
+]
+windows = [
+    "C:/Program Files/Autodesk/Arnold*",
+    "C:/Program Files/Autodesk/Arnold/maya*",
+    "~/Arnold-*-windows",
+]

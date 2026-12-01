@@ -1,0 +1,29 @@
+# Checks that need no Arnold SDK: kit.toml reads as TOML and names what
+# Operandi needs. The packages themselves are built on our own machines
+# with scripts/release.sh (the build needs the Arnold SDK) and uploaded by
+# hand; see README.md.
+name: check
+on:
+  push:
+  pull_request:
+jobs:
+  kit-toml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: kit.toml
+        run: |
+          python3 - <<'EOF'
+          import tomllib
+          with open("kit/arnold/kit.toml", "rb") as f:
+              kit = tomllib.load(f)
+          assert kit["kit"]["id"] == "arnold", "kit id"
+          assert kit["kit"]["api_version"] >= 3, "kit API 3 has [hydra]"
+          assert kit["hydra"]["plugins"] == "usd-plugins", "[hydra] plugins"
+          lib = kit["hydra"]["library"][0]
+          for os in ("macos", "linux", "windows"):
+              assert os in lib["file"] and os in lib["search"], os
+          print("kit.toml ok:", kit["kit"]["version"])
+          EOF
+      - name: scripts
+        run: sh -n scripts/build.sh && sh -n scripts/release.sh
